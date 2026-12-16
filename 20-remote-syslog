@@ -1,0 +1,28 @@
+#!/bin/sh
+# 20-remote-syslog — remote syslog роутера до rsyslog-приёмника через wgcli0, ТОЛЬКО шифровано.
+# github.com/diablo-adg/wive-wireguard-autoconf (16.12.2026)
+# Вызывается прошивкой при поднятии wgcli0 (как 10-custom-routes) — идемпотентно, самовосстановляется.
+#   route: 10.0.0.0/24 via wgcli0 metric 10 — метрика ОТЛИЧНАЯ от $wgmetric, иначе refresh в
+#          10-custom-routes снёс бы маршрут как «лишний» (он сверяет ядро только по своей метрике);
+#   blackhole 10.0.0.0/24 metric 100 — туннель лёг: syslog-пакеты уничтожаются локально и НИКОГДА
+#          не улетают провайдеру открытым текстом (либо шифр, либо в никуда);
+#   nvram RemoteSysLogIP=<приёмник> + restart syslog — штатный механизм S03syslog (syslogd -R … -D -L,
+#          локальный журнал/logread сохраняется).
+
+. /etc/scripts/global.sh
+
+iface="wgcli0"
+receiver="10.0.0.1"
+
+is_up() { ip link show "$iface" 2> /dev/null | grep -qE '[<,]UP[,>]'; }
+is_up || exit 0
+
+ip -4 route replace 10.0.0.0/24 dev "$iface" metric 10 2>/dev/null
+ip -4 route replace blackhole 10.0.0.0/24 metric 100 2>/dev/null
+
+cur="$(nvram_get RemoteSysLogIP)"
+if [ "$cur" != "$receiver" ]; then
+  nvram_set RemoteSysLogIP "$receiver"
+  service syslog restart > /dev/null 2>&1
+  logger -t syslog "remote syslog -> $receiver via $iface"
+fi
